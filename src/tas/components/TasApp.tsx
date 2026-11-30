@@ -30,7 +30,12 @@ import { navigateBackToAssignment } from '../utils/navigateBackToAssignment';
 import { getActiveFields, isFieldEmpty } from '../utils/activeFields';
 import { resolveFieldLayout, FIELD_TEXT_FONT_FAMILY } from '../utils/fieldLayout';
 import { clampFormDataToFields } from '../utils/clampTextToField';
-import { resolveFittingFontSize, textFitsAtMinimumFont } from '../utils/textFitsInField';
+import {
+  fieldPaintScale,
+  getEngineMinFontSize,
+  resolveFittingFontSize,
+  textFitsAtMinimumFont,
+} from '../utils/textFitsInField';
 import type { FormField, SubmissionVersion } from '../types';
 
 const SUBMIT_GREEN = '#69AB4A';
@@ -202,6 +207,28 @@ export const TasApp: React.FC = () => {
       if (!pos || !value) return '';
       const layout = resolveFieldLayout(field, pos, imageW, imageH);
       const displayFontSize = resolveFittingFontSize(value, layout);
+      const escaped = value.replace(/</g, '&lt;');
+      const engineMin = getEngineMinFontSize();
+      const scale = fieldPaintScale(displayFontSize, engineMin);
+      if (scale < 1) {
+        return `
+        <div style="
+          position:absolute;
+          left:${pos.x}%;top:${pos.y}%;
+          width:${pos.width}%;height:${pos.height}%;
+          overflow:hidden;
+        "><div style="
+          width:${100 / scale}%;height:${100 / scale}%;
+          transform:scale(${scale});transform-origin:top left;
+          font-family:${FIELD_TEXT_FONT_FAMILY};
+          font-size:${engineMin}px;
+          font-weight:400;color:#111827;-webkit-text-fill-color:#111827;
+          padding:${layout.padding / scale}px;box-sizing:border-box;
+          line-height:1.3;white-space:pre-wrap;
+          overflow-wrap:anywhere;word-break:break-word;
+          -webkit-text-size-adjust:100%;text-size-adjust:100%;
+        ">${escaped}</div></div>`;
+      }
       return `
         <div style="
           position:absolute;
@@ -213,7 +240,7 @@ export const TasApp: React.FC = () => {
           overflow:hidden;padding:2px;box-sizing:border-box;
           line-height:1.3;white-space:pre-wrap;
           overflow-wrap:anywhere;word-break:break-word;
-        ">${value.replace(/</g, '&lt;')}</div>`;
+        ">${escaped}</div>`;
     }).join('');
 
     const html = `<!DOCTYPE html><html><head>
