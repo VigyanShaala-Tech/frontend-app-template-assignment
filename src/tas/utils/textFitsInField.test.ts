@@ -1,5 +1,8 @@
 import type { FieldLayoutMetrics } from './fieldLayout';
 import {
+  engineMinFromSampleWidths,
+  measurementBox,
+  resetEngineMinFontSizeCache,
   resolveFittingFontSize,
   textFitsAtMinimumFont,
   textFitsInField,
@@ -19,8 +22,72 @@ const layout: FieldLayoutMetrics = {
   color: '#111827',
 };
 
+describe('measurementBox', () => {
+  const floorLayout: FieldLayoutMetrics = { ...layout, fontSize: 12 };
+
+  it('keeps the box when the requested size is at or above the engine floor', () => {
+    expect(measurementBox(floorLayout, 12, 8)).toEqual({
+      fontSize: 12,
+      boxWidth: 80,
+      boxHeight: 30,
+      padding: 2,
+      scale: 1,
+    });
+    expect(measurementBox(floorLayout, 8, 8)).toEqual({
+      fontSize: 8,
+      boxWidth: 80,
+      boxHeight: 30,
+      padding: 2,
+      scale: 1,
+    });
+  });
+
+  it('lays out at the floor in an enlarged box when the requested size is below it', () => {
+    const box = measurementBox(floorLayout, 4, 8);
+    expect(box.fontSize).toBe(8);
+    expect(box.scale).toBeCloseTo(0.5);
+    expect(box.boxWidth).toBeCloseTo(160);
+    expect(box.boxHeight).toBeCloseTo(60);
+    expect(box.padding).toBeCloseTo(4);
+  });
+
+  it('does not enlarge on desktop where the floor is 1px', () => {
+    const box = measurementBox(floorLayout, 1, 1);
+    expect(box.scale).toBe(1);
+    expect(box.fontSize).toBe(1);
+    expect(box.boxWidth).toBe(layout.boxWidth);
+    expect(box.boxHeight).toBe(layout.boxHeight);
+    expect(box.padding).toBe(layout.padding);
+  });
+});
+
+describe('engineMinFromSampleWidths', () => {
+  const clamped = (floor: number) => (size: number) => Math.max(size, floor) * 10;
+
+  it('returns 1 when each CSS px changes the layout width', () => {
+    expect(engineMinFromSampleWidths(clamped(1))).toBe(1);
+  });
+
+  it('returns the WebView floor when smaller CSS sizes share one width', () => {
+    expect(engineMinFromSampleWidths(clamped(8))).toBe(8);
+  });
+
+  it('finds a floor at the top of the WebView range', () => {
+    expect(engineMinFromSampleWidths(clamped(72))).toBe(72);
+  });
+
+  it('does not invent a floor when the sample has no width', () => {
+    expect(engineMinFromSampleWidths(() => 0)).toBeNull();
+  });
+
+  it('returns 1 when the width never grows', () => {
+    expect(engineMinFromSampleWidths(() => 40)).toBe(1);
+  });
+});
+
 describe('textFitsInField', () => {
   afterEach(() => {
+    resetEngineMinFontSizeCache();
     const probe = document.getElementById('tas-field-fit-probe');
     if (probe) probe.remove();
   });
@@ -44,6 +111,35 @@ describe('textFitsInField', () => {
     Object.defineProperty(probe, 'scrollHeight', { configurable: true, get: () => 100 });
     Object.defineProperty(probe, 'scrollWidth', { configurable: true, get: () => 40 });
     expect(textFitsInField('too much text', layout)).toBe(false);
+  });
+
+  it('measures a size below the engine floor in the enlarged box', () => {
+    textFitsInField('x', layout);
+    resetEngineMinFontSizeCache();
+    const probe = document.getElementById('tas-field-fit-probe') as HTMLDivElement;
+    Object.defineProperty(probe, 'scrollWidth', {
+      configurable: true,
+      get() {
+        const size = parseFloat(probe.style.fontSize) || 1;
+        if (probe.style.whiteSpace === 'nowrap') return Math.max(size, 8) * 10;
+        return 40;
+      },
+    });
+    Object.defineProperty(probe, 'scrollHeight', {
+      configurable: true,
+      get() {
+        if (probe.style.whiteSpace === 'nowrap') return 10;
+        // Fits the enlarged 60px box, not the original 30px box.
+        return 50;
+      },
+    });
+
+    const belowFloor = { ...layout, fontSize: 4 };
+    expect(textFitsInField('below floor', belowFloor)).toBe(true);
+    expect(probe.style.fontSize).toBe('8px');
+    expect(parseFloat(probe.style.height)).toBeCloseTo(60);
+    expect(parseFloat(probe.style.width)).toBeCloseTo(160);
+    expect(belowFloor.fontSize).toBe(4);
   });
 
   it('returns false when probe width overflows', () => {
